@@ -21,7 +21,7 @@ Excel chỉ dùng để nhập và xuất biểu mẫu.
 - Giữ lại = % × giá trị sau tiết kiệm của từng đợt.
 
 ## Chạy trên máy Windows
-1. Cài Node.js bản LTS (22 trở lên) từ https://nodejs.org
+1. Cài Node.js 22.13 trở lên (bản LTS hoặc mới hơn) từ https://nodejs.org. Không cần Visual Studio hay công cụ biên dịch: app dùng SQLite có sẵn trong Node.js.
 2. Giải nén thư mục này, mở Command Prompt tại thư mục đó:
    ```
    npm install
@@ -45,7 +45,7 @@ Bảng tách nhà thầu thì điền ánh xạ cột (số thứ tự cột, A=
 Công việc được nhận diện giữa các phiên bản theo: tên nhóm cha + mã hiệu + tên + đơn vị (không phụ thuộc số thứ tự).
 
 ## Cấu trúc mã
-- `src/db.js` – lược đồ dữ liệu (gói thầu, nhà thầu, hạng mục, phiên bản, dòng KL, đợt, nhật ký)
+- `src/db.js` – lược đồ dữ liệu (SQLite có sẵn trong Node.js, `node:sqlite`) (gói thầu, nhà thầu, hạng mục, phiên bản, dòng KL, đợt, nhật ký)
 - `src/money.js` – số thập phân, đọc số kiểu Việt Nam
 - `src/importer.js` – đọc Excel, nhận dạng cột, dựng cây hạng mục
 - `src/core.js` – so sánh phiên bản, lũy kế đợt, bảng 03.a, kiểm tra
