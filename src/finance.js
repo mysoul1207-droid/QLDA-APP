@@ -8,7 +8,10 @@
 //   Mặc định bắt đầu 0%, thu hồi hết khi đạt 80% giá trị HĐ (NĐ 99/2021 cho phép HĐ quy định khác).
 // - Giữ lại: % trên giá trị sau tiết kiệm của mỗi đợt.
 // Tất cả làm tròn đến đồng theo lũy kế rồi lấy hiệu, để tổng các đợt luôn khớp lũy kế.
+// Nếu nhà thầu đặt làm tròn nghìn đồng (round_unit = 1000), làm như biên bản nghiệm thu thường làm:
+// giá trị từng đợt và tiết kiệm từng đợt làm tròn đến nghìn đồng, lũy kế là tổng các đợt đã làm tròn.
 import { D, roundDong } from './money.js';
+import Decimal from 'decimal.js';
 import { periodStatement } from './core.js';
 
 export function paymentSchedule(db, packageId, contractorId, uptoPeriodId) {
@@ -25,20 +28,27 @@ export function paymentSchedule(db, packageId, contractorId, uptoPeriodId) {
   const advance = D(ctr.advance ?? 0);
   const rs = D(ctr.recover_start_pct ?? 0).div(100);
   const re = D(ctr.recover_end_pct ?? 80).div(100);
+  const unit = Number(ctr.round_unit ?? 1) || 1;
+  const roundU = (v) => (unit === 1 ? roundDong(v) : D(v).div(unit).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).times(unit).toNumber());
 
   let prev = { value: 0, afterSavings: 0, recovered: 0, retained: 0, payable: 0 };
   const rows = [];
   for (const p of periods) {
     const st = periodStatement(db, p.id, contractorId);
     const contractValue = D(ctr.contract_value ?? roundDong(D(st.totals.contractAmount).times(D(1).minus(savings))));
-    const cumValue = st.totals.cumAmount;
-    const cumAfter = roundDong(D(cumValue).times(D(1).minus(savings)));
+    let cumValue = st.totals.cumAmount;
+    let cumAfter = roundDong(D(cumValue).times(D(1).minus(savings)));
+    if (unit !== 1) {
+      const v = roundU(st.totals.thisAmount + st.totals.prevAmount - (prev.raw ?? 0));
+      cumValue = prev.value + v;
+      cumAfter = prev.afterSavings + v - roundU(D(v).times(savings));
+    }
     const ratio = contractValue.isZero() ? D(0) : D(cumAfter).div(contractValue);
     let k = re.eq(rs) ? (ratio.gte(re) ? D(1) : D(0)) : ratio.minus(rs).div(re.minus(rs));
     k = clamp01(k);
-    const cumRecovered = roundDong(advance.times(k));
-    const cumRetained = roundDong(D(cumAfter).times(retention));
-    const cum = { value: cumValue, afterSavings: cumAfter, recovered: cumRecovered, retained: cumRetained, payable: cumAfter - cumRecovered - cumRetained };
+    const cumRecovered = roundU(advance.times(k));
+    const cumRetained = roundU(D(cumAfter).times(retention));
+    const cum = { raw: st.totals.cumAmount, value: cumValue, afterSavings: cumAfter, recovered: cumRecovered, retained: cumRetained, payable: cumAfter - cumRecovered - cumRetained };
     rows.push({
       periodId: p.id, no: p.no, date: p.date, status: p.status, version: st.version.code,
       contractValue: contractValue.toNumber(), completionPct: ratio.times(100).toDecimalPlaces(2).toNumber(),

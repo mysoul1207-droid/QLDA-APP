@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import { openDb } from '../src/db.js';
 import { importVersion } from '../src/importer.js';
 import { createPackage, importPeriodQty } from '../src/core.js';
+import { updateContractor } from '../src/manage.js';
+import { paymentSchedule } from '../src/finance.js';
 
 const KL = 'data/that/TH_KLBVTC_GOI_02_den_DOT 4_final.xlsx';
 const TT = 'data/that/HSTT DOT 18 (toi uu).xlsx';
@@ -26,12 +28,17 @@ const v2 = await importVersion(db, { packageId: pkgId, versionCode: 'DC4', versi
   mapping: { headerRow: 37, cols: { ...base, qty: { 'Tân Nam': 11, 'Hoàng Nam': 12 }, amount: { 'Tân Nam': 24, 'Hoàng Nam': 25 } } } });
 console.log('PLHD14:', v1.lines, 'dòng, tổng', v1.total, '| DC4:', v2.lines, 'dòng, tổng', v2.total);
 
-// HSTT đợt 18, sheet 'THKL-Đ16' (phần Hoàng Nam): A STT, B tên, C ĐVT, H/I chấp thuận TT lũy kế kỳ trước / kỳ này.
+// HSTT đợt 18, sheet '3ATT-Đ16' (mẫu 03.a của Hoàng Nam, đúng số liệu BB NTKL số 18):
+// A STT, B tên, C ĐVT, E/F KL lũy kế kỳ trước / kỳ này, H đơn giá, L/M thành tiền.
 // Chưa có dữ liệu đợt 1–16 nên "đợt 17" ở đây là lũy kế đến hết đợt 17.
 if (fs.existsSync(TT)) {
-  const m = (col) => ({ headerRow: 17, cols: { stt: 1, name: 2, unit: 3, qty: col } });
-  for (const [no, col, note] of [[17, 8, 'Lũy kế đến hết đợt 17'], [18, 9, 'BB NTKL số 18']]) {
-    const r = await importPeriodQty(db, { packageId: pkgId, no, versionId: v1.versionId, file: TT, sheet: 'THKL-Đ16', contractorName: 'Hoàng Nam', mapping: m(col) });
-    console.log(`Đợt ${no} (${note}):`, r.lines, 'dòng,', r.issues.filter((i) => i.type === 'khong_khop').length, 'dòng chưa khớp');
+  const m = (qty, amount) => ({ headerRow: 19, cols: { stt: 1, name: 2, unit: 3, price: 8, qty, amount } });
+  for (const [no, q, a, note] of [[17, 5, 12, 'Lũy kế đến hết đợt 17'], [18, 6, 13, 'BB NTKL số 18']]) {
+    const r = await importPeriodQty(db, { packageId: pkgId, no, versionId: v1.versionId, file: TT, sheet: '3ATT-Đ16', contractorName: 'Hoàng Nam', mapping: m(q, a) });
+    const count = (t) => r.issues.filter((i) => i.type === t).length;
+    console.log(`Đợt ${no} (${note}):`, r.lines, 'dòng,', count('them_cong_viec'), 'công việc thêm mới,', count('khong_khop'), 'dòng chưa khớp');
   }
+  const hn = db.prepare("SELECT id FROM contractors WHERE package_id = ? AND name = 'Hoàng Nam'").get(pkgId).id;
+  updateContractor(db, hn, { savings_pct: '5.003', round_unit: 1000 });
+  for (const r of paymentSchedule(db, pkgId, hn).rows) console.log(`  Đợt ${r.no}: sau tiết kiệm ${r.afterSavings}, lũy kế ${r.cum.afterSavings}`);
 }

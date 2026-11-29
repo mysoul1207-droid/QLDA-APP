@@ -162,8 +162,11 @@ const COLUMNS = {
     ['recover_end_pct', "TEXT NOT NULL DEFAULT '80'"],  // thu hồi hết khi đạt % HĐ
     ['retention_pct', "TEXT NOT NULL DEFAULT '0'"],     // giữ lại mỗi lần thanh toán (%)
     ['savings_pct', 'TEXT'],                            // tiết kiệm (%); trống thì theo gói thầu
+    ['round_unit', 'INTEGER NOT NULL DEFAULT 1'],       // làm tròn giá trị mỗi đợt: 1 = đồng, 1000 = nghìn đồng
   ],
   periods: [['status', "TEXT NOT NULL DEFAULT 'nhap'"], ['approved_at', 'TEXT']],
+  // Đơn giá và thành tiền theo hồ sơ thanh toán (nếu file đợt có cột đơn giá); trống thì lấy theo phiên bản
+  period_lines: [['price', 'TEXT'], ['amount', 'INTEGER']],
 };
 
 function migrate(db) {

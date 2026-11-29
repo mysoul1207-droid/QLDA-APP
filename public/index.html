@@ -161,9 +161,11 @@
         <label>Ngày<input type="date" name="date"></label>
         <label>Phiên bản áp dụng<select name="versionId" class="versel"></select></label>
         <label>Nhà thầu<select name="contractorName" id="per-c"></select></label>
+        <label>Dòng chưa có trong phiên bản<select name="createMissing"><option value="1">Thêm công việc (giá theo hồ sơ)</option><option value="0">Bỏ qua, chỉ báo</option></select></label>
         <button class="btn">Nhập</button>
       </form>
-      <p class="muted">Cột khối lượng trong ánh xạ là cột "kỳ này". Để trống ánh xạ thì tự tìm cột có tiêu đề chứa "kỳ này".</p>
+      <p class="muted">Cột khối lượng trong ánh xạ là cột "kỳ này". Để trống ánh xạ thì tự tìm cột có tiêu đề chứa "kỳ này".
+        Nếu khai báo cột đơn giá và cột thành tiền, giá trị đợt lấy đúng theo hồ sơ thanh toán (kể cả dòng làm tròn xuống), đơn giá dùng để phân biệt công việc trùng tên.</p>
     </div>
     <div id="nhap-out"></div>
   </section>

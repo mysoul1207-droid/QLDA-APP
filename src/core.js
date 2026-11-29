@@ -1,5 +1,5 @@
 // Nghiệp vụ: xem phiên bản, so sánh phiên bản, bảng giá trị KL hoàn thành (mẫu 03.a), kiểm tra số liệu.
-import { D, amountOf, qtyStr } from './money.js';
+import { D, amountOf, qtyStr, roundDong } from './money.js';
 import { log } from './db.js';
 import { loadWorkbook, detectMapping, readRows, buildKeys, cellValue } from './importer.js';
 
@@ -104,7 +104,7 @@ export function compareVersions(db, aId, bId, contractorId) {
     summary: Object.fromEntries(['them_moi', 'bo', 'doi_kl', 'doi_gia', 'doi_kl_va_gia'].map((s) => [s, changed.filter((x) => x.status === s).length])) };
 }
 
-/** Tạo hoặc cập nhật đợt thanh toán với khối lượng kỳ này. lines: [{itemId, contractorId, qty}] */
+/** Tạo hoặc cập nhật đợt thanh toán với khối lượng kỳ này. lines: [{itemId, contractorId, qty, price?, amount?}] */
 export function savePeriod(db, { packageId, no, date, versionId, note, lines }) {
   return db.transaction(() => {
     let p = db.prepare('SELECT id FROM periods WHERE package_id = ? AND no = ?').get(packageId, no);
@@ -112,8 +112,8 @@ export function savePeriod(db, { packageId, no, date, versionId, note, lines }) 
     else p = { id: db.prepare('INSERT INTO periods (package_id, no, date, version_id, note) VALUES (?,?,?,?,?)').run(packageId, no, date ?? null, versionId, note ?? null).lastInsertRowid };
     if (lines) {
       db.prepare('DELETE FROM period_lines WHERE period_id = ?').run(p.id);
-      const ins = db.prepare('INSERT INTO period_lines (period_id, item_id, contractor_id, qty) VALUES (?,?,?,?)');
-      for (const l of lines) if (!D(l.qty).isZero()) ins.run(p.id, l.itemId, l.contractorId, qtyStr(l.qty));
+      const ins = db.prepare('INSERT INTO period_lines (period_id, item_id, contractor_id, qty, price, amount) VALUES (?,?,?,?,?,?)');
+      for (const l of lines) if (!D(l.qty).isZero()) ins.run(p.id, l.itemId, l.contractorId, qtyStr(l.qty), l.price ?? null, l.amount ?? null);
     }
     log(db, 'luu_dot_thanh_toan', { packageId, no, lines: lines?.length });
     return Number(p.id);
@@ -124,7 +124,7 @@ export function savePeriod(db, { packageId, no, date, versionId, note, lines }) 
  * Nhập khối lượng kỳ này từ Excel. Dòng được khớp với công việc theo khóa
  * (nhóm + mã hiệu + tên + đơn vị), nếu không có thì theo mã hiệu + tên.
  */
-export async function importPeriodQty(db, { packageId, no, date, versionId, file, buffer, sheet, mapping, contractorName }) {
+export async function importPeriodQty(db, { packageId, no, date, versionId, file, buffer, sheet, mapping, contractorName, createMissing }) {
   const wb = await loadWorkbook(buffer ?? file);
   const ws = sheet ? wb.getWorksheet(sheet) : wb.worksheets[0];
   let map = mapping;
@@ -138,33 +138,70 @@ export async function importPeriodQty(db, { packageId, no, date, versionId, file
   const ctr = db.prepare('SELECT id, name FROM contractors WHERE package_id = ? AND name = ?').get(packageId, contractorName)
     ?? db.prepare('SELECT id, name FROM contractors WHERE package_id = ? ORDER BY id').get(packageId);
   const { rows, issues } = readRows(ws, map, ctr.name);
-  const keyed = buildKeys(rows).filter((r) => r.isLeaf);
+  const allKeyed = buildKeys(rows);
+  const keyed = allKeyed.filter((r) => r.isLeaf);
   const items = db.prepare('SELECT id, key FROM items WHERE package_id = ? AND is_leaf = 1').all(packageId);
   const byKey = new Map(items.map((i) => [i.key, i.id]));
-  const match = buildMatcher(items);
-  const lines = [];
-  for (const r of keyed) {
-    const q = r.byContractor[ctr.name]?.qty;
-    if (!q || q.isZero()) continue;
-    let id = byKey.get(r.key);
-    if (id) match.markUsed(id); else id = match(r.key);
-    if (!id) { issues.push({ row: r.row, type: 'khong_khop', message: `Không khớp công việc: ${r.code} ${r.name}` }); continue; }
-    const prev = lines.find((l) => l.itemId === id);
-    if (prev) {
-      prev.qty = D(prev.qty).plus(q).toString();
-      issues.push({ row: r.row, type: 'trung_dong', message: `Cộng dồn vào công việc đã khớp trước đó: ${r.name}` });
-    } else lines.push({ itemId: id, contractorId: ctr.id, qty: q.toString() });
-  }
-  const periodId = savePeriod(db, { packageId, no, date, versionId, lines });
-  return { periodId, lines: lines.length, issues };
+  const prices = new Map(db.prepare('SELECT item_id, price FROM version_lines WHERE version_id = ?').all(versionId).map((l) => [l.item_id, l.price]));
+  const match = buildMatcher(items, prices);
+  const withPrice = map.cols.price != null;
+  // Dòng không có trong phiên bản (thường là phát sinh): tạo công việc mới theo cây nhóm của file,
+  // giá trị lấy theo đơn giá trong hồ sơ. Mặc định bật khi file có cột đơn giá.
+  const create = createMissing ?? withPrice;
+  const rowByKey = new Map(allKeyed.map((r) => [r.key, r]));
+  const findItem = db.prepare('SELECT id FROM items WHERE package_id = ? AND key = ?');
+  const insItem = db.prepare('INSERT INTO items (package_id, parent_id, key, stt, code, name, unit, is_leaf, sort) VALUES (?,?,?,?,?,?,?,?,?)');
+  let sort = db.prepare('SELECT COALESCE(MAX(sort), 0) s FROM items WHERE package_id = ?').get(packageId).s;
+  const ensureItem = (r) => {
+    const found = findItem.get(packageId, r.key);
+    if (found) return found.id;
+    const parentId = r.parentKey ? ensureItem(rowByKey.get(r.parentKey)) : null;
+    return Number(insItem.run(packageId, parentId, r.key, r.stt, r.code, r.name, r.unit, r.isLeaf ? 1 : 0, ++sort).lastInsertRowid);
+  };
+  // Thêm công việc mới và lưu đợt trong cùng một giao dịch
+  return db.transaction(() => {
+    const lines = [];
+    for (const r of keyed) {
+      const q = r.byContractor[ctr.name]?.qty;
+      if (!q || q.isZero()) continue;
+      const price = withPrice && r.price !== null ? r.price.toString() : null;
+      const src = r.byContractor[ctr.name]?.sourceAmount ?? null; // thành tiền ghi trong hồ sơ (nếu có cột)
+      let id = byKey.get(r.key);
+      if (id) match.markUsed(id); else id = match(r.key, price);
+      if (!id && create && (price !== null || src !== null)) {
+        id = ensureItem(r);
+        issues.push({ row: r.row, type: 'them_cong_viec', message: `Thêm công việc chưa có trong phiên bản (giá theo hồ sơ): ${r.name}` });
+      }
+      if (!id) { issues.push({ row: r.row, type: 'khong_khop', message: `Không khớp công việc: ${r.code} ${r.name}` }); continue; }
+      let amount = price !== null ? amountOf(q, price) : null;
+      if (src !== null) {
+        if (amount !== null && Math.abs(amount - roundDong(src)) > 1) {
+          issues.push({ row: r.row, type: 'lech_thanh_tien', message: `${r.name}: KL × đơn giá = ${amount}, hồ sơ ghi ${roundDong(src)} (lấy theo hồ sơ)` });
+        }
+        amount = roundDong(src);
+      }
+      const prev = lines.find((l) => l.itemId === id);
+      if (prev) {
+        prev.qty = D(prev.qty).plus(q).toString();
+        if (prev.amount !== null || amount !== null) prev.amount = (prev.amount ?? amountOf(prev.qty, prices.get(id) ?? 0)) + (amount ?? amountOf(q, prices.get(id) ?? 0));
+        issues.push({ row: r.row, type: 'trung_dong', message: `Cộng dồn vào công việc đã khớp trước đó: ${r.name}` });
+      } else lines.push({ itemId: id, contractorId: ctr.id, qty: q.toString(), price, amount });
+      if (price !== null && prices.has(id) && !D(prices.get(id)).eq(price)) {
+        issues.push({ row: r.row, type: 'khac_gia', message: `Đơn giá hồ sơ ${price} khác phiên bản ${prices.get(id)}: ${r.name}` });
+      }
+    }
+    const periodId = savePeriod(db, { packageId, no, date, versionId, lines });
+    return { periodId, lines: lines.length, issues };
+  })();
 }
 
 // Khớp công việc khi cây nhóm của file thanh toán khác file khối lượng:
 // lấy các công việc cùng tên + đơn vị (bỏ qua mã hiệu nếu một bên không có),
-// rồi chọn công việc có nhiều tên nhóm cha trùng nhất. Hòa điểm thì không khớp (báo để người dùng xử lý).
+// rồi chọn công việc có nhiều tên nhóm cha trùng nhất. Hòa điểm thì chọn công việc cùng đơn giá với hồ sơ;
+// vẫn hòa thì không khớp (báo để người dùng xử lý).
 const segs = (k) => k.replace(/#\d+$/, '').split('/').filter(Boolean);
 const leafParts = (k) => { const [code, name, unit] = segs(k).pop().split('|'); return { code, name, unit }; };
-function buildMatcher(items) {
+function buildMatcher(items, prices = new Map()) {
   const byNameUnit = new Map();
   for (const i of items) {
     const p = leafParts(i.key);
@@ -173,7 +210,7 @@ function buildMatcher(items) {
     byNameUnit.get(k).push({ id: i.id, code: p.code, groups: new Set(segs(i.key).slice(0, -1)), used: false });
   }
   const all = [...byNameUnit.values()].flat();
-  const fn = (rowKey) => {
+  const fn = (rowKey, price = null) => {
     const p = leafParts(rowKey);
     let cands = (byNameUnit.get(`${p.name}|${p.unit}`) ?? []).filter((c) => !p.code || !c.code || c.code === p.code);
     if (!cands.length) return null;
@@ -181,8 +218,14 @@ function buildMatcher(items) {
     const score = (c) => rowGroups.reduce((s, g, idx) => s + (c.groups.has(g) ? 1 + idx : 0), 0); // nhóm sâu hơn nặng hơn
     const free = cands.filter((c) => !c.used);
     if (free.length) cands = free;
-    const scored = cands.map((c) => ({ c, s: score(c) })).sort((a, b) => b.s - a.s);
-    if (scored.length > 1 && scored[0].s === scored[1].s) return null;
+    const samePrice = (c) => price !== null && prices.has(c.id) && D(prices.get(c.id)).eq(price);
+    let scored = cands.map((c) => ({ c, s: score(c) })).sort((a, b) => b.s - a.s);
+    // Hòa điểm: dùng đơn giá trong hồ sơ để phân biệt
+    if (scored.length > 1 && scored[0].s === scored[1].s) {
+      const top = scored.filter((x) => x.s === scored[0].s && samePrice(x.c));
+      if (top.length !== 1) return null;
+      scored = top;
+    }
     scored[0].c.used = true;
     return scored[0].c.id;
   };
@@ -215,7 +258,7 @@ export function periodStatement(db, periodId, contractorId) {
   const contract = db.prepare(`SELECT item_id, qty, price, amount FROM version_lines WHERE version_id = ?${cf}`).all(period.version_id);
   const priceOf = db.prepare('SELECT price FROM version_lines WHERE version_id = ? AND item_id = ? LIMIT 1');
   const prevPeriods = db.prepare('SELECT id, version_id FROM periods WHERE package_id = ? AND no < ? ORDER BY no').all(period.package_id, period.no);
-  const linesOf = db.prepare(`SELECT item_id, qty FROM period_lines WHERE period_id = ?${cf}`);
+  const linesOf = db.prepare(`SELECT item_id, qty, price, amount FROM period_lines WHERE period_id = ?${cf}`);
 
   const vals = new Map();
   const get = (id) => {
@@ -227,16 +270,16 @@ export function periodStatement(db, periodId, contractorId) {
   for (const pp of prevPeriods) {
     for (const l of linesOf.all(pp.id)) {
       const x = get(l.item_id);
-      const price = priceOf.get(pp.version_id, l.item_id)?.price ?? priceOf.get(period.version_id, l.item_id)?.price;
-      x.pQty = x.pQty.plus(D(l.qty)); x.pAmt += amountOf(l.qty, price ?? 0);
-      if (!price) missingPrice.push(l.item_id);
+      const price = l.price ?? priceOf.get(pp.version_id, l.item_id)?.price ?? priceOf.get(period.version_id, l.item_id)?.price;
+      x.pQty = x.pQty.plus(D(l.qty)); x.pAmt += l.amount ?? amountOf(l.qty, price ?? 0);
+      if (!price && l.amount == null) missingPrice.push(l.item_id);
     }
   }
   for (const l of linesOf.all(periodId)) {
     const x = get(l.item_id);
-    const price = x.price ?? priceOf.get(period.version_id, l.item_id)?.price;
-    if (!price) missingPrice.push(l.item_id);
-    x.tQty = x.tQty.plus(D(l.qty)); x.tAmt += amountOf(l.qty, price ?? 0);
+    const price = l.price ?? x.price ?? priceOf.get(period.version_id, l.item_id)?.price;
+    if (!price && l.amount == null) missingPrice.push(l.item_id);
+    x.tQty = x.tQty.plus(D(l.qty)); x.tAmt += l.amount ?? amountOf(l.qty, price ?? 0);
   }
   const flat = new Map([...vals].map(([id, x]) => [id, {
     contractQty: x.cQty.toString(), price: x.price, contractAmount: x.cAmt,
