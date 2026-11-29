@@ -73,15 +73,18 @@ export async function exportCompare(c, pkg, contractor, onlyChanged = true) {
 
 export async function exportPayments(s) {
   const wb = new ExcelJS.Workbook();
-  const ws = sheet(wb, 'Thanh toan', [7, 12, 10, 18, 16, 18, 16, 16, 18, 18, 10]);
+  const ws = sheet(wb, 'Thanh toan', [7, 12, 10, 18, 16, 18, 16, 16, 16, 18, 18, 10]);
   const t = s.terms;
   let r = titleRows(ws, ['BẢNG TỔNG HỢP GIÁ TRỊ ĐỀ NGHỊ THANH TOÁN THEO ĐỢT', `Dự án: ${s.package.project_name}`, `Gói thầu: ${s.package.code} – ${s.package.name}`,
     `Nhà thầu: ${s.contractor.name}${s.contractor.contract_no ? '; HĐ số ' + s.contractor.contract_no : ''}`,
-    `Tạm ứng: ${t.advance.toLocaleString('vi-VN')} đ, thu hồi từ ${t.recoverStartPct}% đến ${t.recoverEndPct}% giá trị HĐ; giữ lại ${t.retentionPct}%; tiết kiệm ${t.savingsPct}%`], 11);
-  header(ws, r++, ['Đợt', 'Ngày', 'Phiên bản', 'Giá trị KL hoàn thành', 'Tiết kiệm', 'Giá trị sau tiết kiệm', 'Thu hồi tạm ứng', 'Giữ lại', 'Đề nghị thanh toán', 'Lũy kế đề nghị TT', '% HĐ']);
-  const F = [null, null, null, NUM, NUM, NUM, NUM, NUM, NUM, NUM, PCT];
-  for (const x of s.rows) put(ws, r++, [x.no, x.date, x.version, x.value, x.savings, x.afterSavings, x.recovered, x.retained, x.payable, x.cum.payable, x.completionPct], F);
+    `Tạm ứng: ${t.advance.toLocaleString('vi-VN')} đ, thu hồi từ ${t.recoverStartPct}% đến ${t.recoverEndPct}% giá trị HĐ; giữ lại ${t.retentionPct}%; tiết kiệm ${t.savingsPct}%`], 12);
+  header(ws, r++, ['Đợt', 'Ngày', 'Phiên bản', 'Giá trị KL hoàn thành', 'Tiết kiệm', 'Giá trị sau tiết kiệm', 'Giảm trừ (thuế...)', 'Thu hồi tạm ứng', 'Giữ lại', 'Đề nghị thanh toán', 'Lũy kế đề nghị TT', '% HĐ']);
+  const F = [null, null, null, NUM, NUM, NUM, NUM, NUM, NUM, NUM, NUM, PCT];
+  for (const x of s.rows) {
+    put(ws, r++, [x.no, x.date, x.version, x.value, x.savings, x.afterSavings, x.deducted, x.recovered, x.retained, x.payable, x.cum.payable, x.completionPct], F);
+    for (const d of x.deductions ?? []) put(ws, r++, [null, '− ' + d.name, null, null, null, null, d.amount, null, null, null, null, null], F);
+  }
   const last = s.rows[s.rows.length - 1]?.cum;
-  if (last) put(ws, r, ['Lũy kế', null, null, last.value, last.value - last.afterSavings, last.afterSavings, last.recovered, last.retained, last.payable, last.payable, null], F, true);
+  if (last) put(ws, r, ['Lũy kế', null, null, last.value, last.value - last.afterSavings, last.afterSavings, last.deducted, last.recovered, last.retained, last.payable, last.payable, null], F, true);
   return wb.xlsx.writeBuffer();
 }

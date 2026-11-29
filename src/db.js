@@ -140,6 +140,19 @@ CREATE TABLE IF NOT EXISTS projects (
 );
 
 -- Mẫu ánh xạ cột đã lưu, để nhập lại file cùng cấu trúc
+-- Khoản giảm trừ của từng đợt cho một nhà thầu (ví dụ giảm trừ 2% thuế GTGT theo nghị định).
+-- Nhập số tiền cố định (amount), hoặc tỷ lệ (rate_pct): số tiền = (giá trị sau tiết kiệm của đợt − base_exclude) / (1 + vat_pct%) × rate_pct%.
+CREATE TABLE IF NOT EXISTS period_deductions (
+  id INTEGER PRIMARY KEY,
+  period_id INTEGER NOT NULL REFERENCES periods(id) ON DELETE CASCADE,
+  contractor_id INTEGER NOT NULL REFERENCES contractors(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  amount INTEGER,
+  rate_pct TEXT,
+  vat_pct TEXT NOT NULL DEFAULT '10',
+  base_exclude INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS import_profiles (
   id INTEGER PRIMARY KEY,
   package_id INTEGER REFERENCES packages(id) ON DELETE CASCADE,
