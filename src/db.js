@@ -1,7 +1,43 @@
 // Cơ sở dữ liệu SQLite cho bản mẫu. Thiết kế bảng giữ được khi chuyển sang PostgreSQL.
 // Quy ước: khối lượng (qty) và đơn giá (price) lưu dạng chuỗi số thập phân để không sai số;
 // thành tiền (amount) lưu số nguyên đồng.
-import Database from 'better-sqlite3';
+import { createRequire } from 'node:module';
+
+// Dùng SQLite có sẵn trong Node.js (node:sqlite), không cần cài thư viện biên dịch.
+// Ẩn cảnh báo "experimental" của node:sqlite để màn hình gọn.
+const origEmit = process.emitWarning;
+process.emitWarning = function (w, ...rest) {
+  const msg = typeof w === 'string' ? w : w?.message;
+  if (/SQLite is an experimental feature/.test(msg ?? '')) return;
+  return origEmit.call(this, w, ...rest);
+};
+const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+
+// Lớp bọc nhỏ giữ cách gọi quen thuộc: prepare, exec, pragma, transaction, backup
+class Db {
+  constructor(file) { this.raw = new DatabaseSync(file); this.depth = 0; }
+  prepare(sql) { return this.raw.prepare(sql); }
+  exec(sql) { this.raw.exec(sql); }
+  pragma(s) { this.raw.exec('PRAGMA ' + s); }
+  transaction(fn) {
+    return (...args) => {
+      const d = ++this.depth;
+      const sp = 'sp' + d;
+      this.raw.exec(d === 1 ? 'BEGIN' : 'SAVEPOINT ' + sp);
+      try {
+        const r = fn(...args);
+        this.raw.exec(d === 1 ? 'COMMIT' : 'RELEASE ' + sp);
+        return r;
+      } catch (e) {
+        this.raw.exec(d === 1 ? 'ROLLBACK' : `ROLLBACK TO ${sp}; RELEASE ${sp}`);
+        throw e;
+      } finally { this.depth--; }
+    };
+  }
+  // Sao lưu nhất quán ra một file mới
+  async backup(path) { this.raw.prepare('VACUUM INTO ?').run(path); }
+  close() { this.raw.close(); }
+}
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS packages (
@@ -145,8 +181,8 @@ function migrate(db) {
 }
 
 export function openDb(file = 'data/qlda.db') {
-  const db = new Database(file);
-  db.pragma('journal_mode = WAL');
+  const db = new Db(file);
+  if (file !== ':memory:') db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.exec(SCHEMA);
   migrate(db);
