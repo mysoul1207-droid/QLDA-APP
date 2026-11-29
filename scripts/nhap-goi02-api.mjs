@@ -64,8 +64,21 @@ if (TT && fs.existsSync(TT)) {
   // BB NTKL tính tiết kiệm 5,003% và làm tròn nghìn đồng mỗi đợt
   await api('/api/contractors/' + hn, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ savings_pct: '5.003', round_unit: 1000 }) });
   await api(`/api/packages/${pkgId}/profiles`, { json: { kind: 'dot', name: '03.a – KL, giá, thành tiền kỳ này (F, H, M)', sheet: sh, mapping: m(6, 13) } });
+  // Mục G của 03.a: giảm trừ 2% thuế GTGT. Kỳ trước (dòng 3231–3233, cột L) nhập đúng số tiền của hồ sơ;
+  // kỳ này tính theo tỷ lệ 2% × (giá trị sau tiết kiệm − phí cấp quyền đất đá, dòng 2970) / 1,1, làm tròn nghìn đồng.
+  const { loadWorkbook, cellValue } = await import('../src/importer.js');
+  const ws = (await loadWorkbook(fs.readFileSync(TT))).getWorksheet(sh);
+  const val = (a) => cellValue(ws.getCell(a));
+  const periods = (await api('/api/packages/' + pkgId)).periods;
+  const pid = (no) => periods.find((p) => p.no === no).id;
+  for (const no of [17, 18]) for (const d of await api(`/api/periods/${pid(no)}/deductions?contractor=${hn}`)) await api('/api/deductions/' + d.id, { method: 'DELETE' });
+  for (const r of [3231, 3232, 3233]) {
+    const amount = val('L' + r);
+    if (typeof amount === 'number' && amount) await api(`/api/periods/${pid(17)}/deductions`, { json: { contractorId: hn, name: String(val('B' + r)).trim(), amount } });
+  }
+  await api(`/api/periods/${pid(18)}/deductions`, { json: { contractorId: hn, name: String(val('B3233')).trim(), rate_pct: 2, vat_pct: 10, base_exclude: Number(val('M2970')) || 0 } });
   const pay = await api(`/api/packages/${pkgId}/payments?contractor=${hn}`);
   const vn = (x) => x.toLocaleString('vi-VN');
-  for (const row of pay.rows) console.log(`  Đợt ${row.no}: giá trị ${vn(row.value)}, sau tiết kiệm ${vn(row.afterSavings)}, lũy kế sau tiết kiệm ${vn(row.cum.afterSavings)}`);
+  for (const row of pay.rows) console.log(`  Đợt ${row.no}: giá trị ${vn(row.value)}, sau tiết kiệm ${vn(row.afterSavings)}, lũy kế sau tiết kiệm ${vn(row.cum.afterSavings)}, giảm trừ thuế ${vn(row.deducted)}, đề nghị thanh toán ${vn(row.payable)}, lũy kế thanh toán ${vn(row.cum.payable)}`);
 }
 console.log('Xong. Mở', URL_, 'chọn dự án và Gói 02.');

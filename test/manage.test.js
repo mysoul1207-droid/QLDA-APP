@@ -104,3 +104,28 @@ test('mẫu ánh xạ cột lưu và dùng lại', () => {
   assert.equal(list[0].mapping.headerRow, 5);
   assert.throws(() => M.saveProfile(db, { packageId: pkgId, kind: 'dot', name: 'x', mapping: { cols: {} } }), /headerRow/);
 });
+
+test('giảm trừ thuế GTGT theo đợt: số tiền cố định và theo tỷ lệ', async () => {
+  const { db, pkgId, sub } = setup();
+  const a = M.addItem(db, pkgId, { name: 'Việc A', unit: 'm3' });
+  const v = M.createVersion(db, pkgId, { code: 'V1' });
+  M.setVersionLine(db, v, { itemId: a, contractorId: sub, qty: '10000', price: '1000000' });
+  M.updateContractor(db, sub, { savings_pct: '5,003', round_unit: 1000 });
+  const p1 = M.createPeriod(db, pkgId, {});
+  M.setPeriodLine(db, p1, { itemId: a, contractorId: sub, qty: '100' }); // 100.000.000
+  const p2 = M.createPeriod(db, pkgId, {});
+  M.setPeriodLine(db, p2, { itemId: a, contractorId: sub, qty: '8189,225' }); // 8.189.225.000 như đợt 18 Hoàng Nam
+  M.addDeduction(db, p1, { contractorId: sub, name: 'Giảm 2% GTGT NĐ 72/2024', amount: '1.000.000' });
+  M.addDeduction(db, p2, { contractorId: sub, name: 'Giảm 2% GTGT NĐ 174/2025', rate_pct: '2' });
+  assert.throws(() => M.addDeduction(db, p2, { contractorId: sub, name: 'x' }), /một trong hai/);
+  const s = paymentSchedule(db, pkgId, sub);
+  const [r1, r2] = s.rows;
+  assert.equal(r1.deducted, 1000000);
+  assert.equal(r2.afterSavings, 7779518000);
+  assert.equal(r2.deducted, 141446000); // ROUND(7.779.518.000 / 1,1 × 2%, -3)
+  assert.equal(r2.payable, 7638072000);
+  assert.equal(r2.cum.payable, r1.payable + r2.payable);
+  M.updatePeriod(db, p2, { status: 'duyet' });
+  assert.throws(() => M.deleteDeduction(db, s.rows[1].deductions[0].id), /khóa/);
+  assert.ok((await exportPayments(s)).byteLength > 1000);
+});

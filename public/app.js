@@ -365,12 +365,32 @@ RENDER.thanhtoan = async () => {
       <div class="kpi"><span>Lũy kế giá trị KL hoàn thành</span><b>${fmt(last?.cum.value ?? 0)}</b></div>
       <div class="kpi"><span>Lũy kế sau tiết kiệm</span><b>${fmt(last?.cum.afterSavings ?? 0)}</b></div>
       <div class="kpi"><span>Đã thu hồi tạm ứng</span><b>${fmt(last?.cum.recovered ?? 0)}</b><span>còn ${fmt(s.advanceRemaining)}</span></div>
+      <div class="kpi"><span>Lũy kế giảm trừ</span><b>${fmt(last?.cum.deducted ?? 0)}</b></div>
       <div class="kpi"><span>Lũy kế giữ lại</span><b>${fmt(last?.cum.retained ?? 0)}</b></div>
       <div class="kpi"><span>Lũy kế đề nghị thanh toán</span><b>${fmt(last?.cum.payable ?? 0)}</b></div>
     </div>
-    <div class="scroll"><table><tr><th>Đợt</th><th>Ngày</th><th>Trạng thái</th><th>Phiên bản</th><th class="n">Giá trị KL hoàn thành</th><th class="n">Tiết kiệm</th><th class="n">Sau tiết kiệm</th><th class="n">Thu hồi tạm ứng</th><th class="n">Giữ lại</th><th class="n">Đề nghị thanh toán</th><th class="n">Lũy kế đề nghị TT</th><th class="n">% HĐ</th></tr>
-    ${s.rows.map((x) => `<tr><td>${x.no}</td><td>${esc(x.date ?? '')}</td><td>${stTag(x.status)}</td><td>${esc(x.version)}</td><td class="n">${fmt(x.value)}</td><td class="n">${fmt(x.savings)}</td><td class="n">${fmt(x.afterSavings)}</td><td class="n">${fmt(x.recovered)}</td><td class="n">${fmt(x.retained)}</td><td class="n"><b>${fmt(x.payable)}</b></td><td class="n">${fmt(x.cum.payable)}</td><td class="n">${x.completionPct}%</td></tr>`).join('') || '<tr><td colspan="12" class="empty">Chưa có đợt thanh toán.</td></tr>'}
-    </table></div>`;
+    <div class="scroll"><table><tr><th>Đợt</th><th>Ngày</th><th>Trạng thái</th><th>Phiên bản</th><th class="n">Giá trị KL hoàn thành</th><th class="n">Tiết kiệm</th><th class="n">Sau tiết kiệm</th><th class="n">Giảm trừ</th><th class="n">Thu hồi tạm ứng</th><th class="n">Giữ lại</th><th class="n">Đề nghị thanh toán</th><th class="n">Lũy kế đề nghị TT</th><th class="n">% HĐ</th></tr>
+    ${s.rows.map((x) => `<tr><td>${x.no}</td><td>${esc(x.date ?? '')}</td><td>${stTag(x.status)}</td><td>${esc(x.version)}</td><td class="n">${fmt(x.value)}</td><td class="n">${fmt(x.savings)}</td><td class="n">${fmt(x.afterSavings)}</td><td class="n" title="${esc((x.deductions ?? []).map((d) => d.name + ': ' + fmt(d.amount)).join('; '))}">${fmt(x.deducted)}</td><td class="n">${fmt(x.recovered)}</td><td class="n">${fmt(x.retained)}</td><td class="n"><b>${fmt(x.payable)}</b></td><td class="n">${fmt(x.cum.payable)}</td><td class="n">${x.completionPct}%</td></tr>`).join('') || '<tr><td colspan="13" class="empty">Chưa có đợt thanh toán.</td></tr>'}
+    </table></div>
+    <div class="card" style="margin-top:14px"><h3>Khoản giảm trừ theo đợt (ví dụ giảm 2% thuế GTGT theo nghị định)</h3>
+      <table><tr><th>Đợt</th><th>Khoản giảm trừ</th><th class="n">Tỷ lệ</th><th class="n">Số tiền</th><th></th></tr>
+      ${s.rows.flatMap((x) => x.deductions.map((d) => `<tr><td>${x.no}</td><td>${esc(d.name)}</td><td class="n">${d.ratePct ? vn(d.ratePct) + '%' : ''}</td><td class="n">${fmt(d.amount)}</td>
+        <td>${x.status === 'duyet' ? '' : `<button class="btn sm danger" data-ded-del="${d.id}">Xóa</button>`}</td></tr>`)).join('') || '<tr><td colspan="5" class="muted">Chưa có khoản giảm trừ.</td></tr>'}</table>
+      <form id="f-ded" class="row" style="margin-top:10px">
+        <label>Đợt<select name="period">${s.rows.filter((x) => x.status !== 'duyet').map((x) => `<option value="${x.periodId}">${x.no}</option>`).join('')}</select></label>
+        <label style="flex:1;min-width:260px">Tên khoản<input name="name" placeholder="Giảm trừ 2% thuế GTGT theo NĐ ..."></label>
+        <label>Số tiền (đ)<input name="amount" style="width:140px"></label>
+        <label>hoặc tỷ lệ %<input name="rate_pct" style="width:70px" placeholder="2"></label>
+        <label>VAT %<input name="vat_pct" value="10" style="width:50px"></label>
+        <label>Phần không chịu thuế (đ)<input name="base_exclude" style="width:130px"></label>
+        <button class="btn">Thêm</button>
+      </form>
+      <p class="muted">Theo tỷ lệ: số tiền = (giá trị sau tiết kiệm của đợt − phần không chịu thuế) / (1 + VAT) × tỷ lệ, làm tròn theo cài đặt của nhà thầu.</p></div>`;
+  $('#f-ded').onsubmit = guard(async (e) => {
+    e.preventDefault(); const d = formData(e.target);
+    await api(`/api/periods/${d.period}/deductions`, { json: { ...d, contractorId: c } }); toast('Đã thêm khoản giảm trừ'); render();
+  });
+  $$('[data-ded-del]').forEach((b) => { b.onclick = guard(async () => { await api('/api/deductions/' + b.dataset.dedDel, { method: 'DELETE' }); toast('Đã xóa'); render(); }); });
 };
 $('#pay-xlsx').onclick = () => { if ($('#pay-c').value) location.href = `/api/packages/${S.pkg.id}/payments.xlsx?contractor=${$('#pay-c').value}`; };
 
@@ -385,7 +405,7 @@ RENDER.kiemtra = async () => {
 // ---------- Nhật ký ----------
 const ACT = { tao_du_an: 'Tạo dự án', sua_du_an: 'Sửa dự án', tao_goi_thau: 'Tạo gói thầu', sua_goi_thau: 'Sửa gói thầu', them_nha_thau: 'Thêm nhà thầu', sua_nha_thau: 'Sửa nhà thầu',
   them_cong_viec: 'Thêm công việc', tao_phien_ban: 'Tạo phiên bản', sua_phien_ban: 'Sửa phiên bản', xoa_phien_ban: 'Xóa phiên bản', sua_kl_phien_ban: 'Sửa KL phiên bản',
-  nhap_phien_ban: 'Nhập phiên bản từ Excel', tao_dot: 'Tạo đợt', sua_dot: 'Sửa đợt', xoa_dot: 'Xóa đợt', sua_kl_dot: 'Sửa KL đợt', luu_dot_thanh_toan: 'Nhập KL đợt' };
+  nhap_phien_ban: 'Nhập phiên bản từ Excel', tao_dot: 'Tạo đợt', sua_dot: 'Sửa đợt', xoa_dot: 'Xóa đợt', sua_kl_dot: 'Sửa KL đợt', them_giam_tru: 'Thêm giảm trừ', xoa_giam_tru: 'Xóa giảm trừ', luu_dot_thanh_toan: 'Nhập KL đợt' };
 RENDER.nhatky = async () => {
   const list = await api('/api/audit');
   $('#log-out').innerHTML = `<div class="card"><h3>300 thay đổi gần nhất</h3><div class="scroll"><table><tr><th>Thời gian (UTC)</th><th>Việc</th><th>Chi tiết</th></tr>

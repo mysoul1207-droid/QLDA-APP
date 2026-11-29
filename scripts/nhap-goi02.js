@@ -2,9 +2,9 @@
 // Chạy: node scripts/nhap-goi02.js
 import fs from 'node:fs';
 import { openDb } from '../src/db.js';
-import { importVersion } from '../src/importer.js';
+import { importVersion, loadWorkbook, cellValue } from '../src/importer.js';
 import { createPackage, importPeriodQty } from '../src/core.js';
-import { updateContractor } from '../src/manage.js';
+import { updateContractor, addDeduction } from '../src/manage.js';
 import { paymentSchedule } from '../src/finance.js';
 
 const KL = 'data/that/TH_KLBVTC_GOI_02_den_DOT 4_final.xlsx';
@@ -40,5 +40,11 @@ if (fs.existsSync(TT)) {
   }
   const hn = db.prepare("SELECT id FROM contractors WHERE package_id = ? AND name = 'Hoàng Nam'").get(pkgId).id;
   updateContractor(db, hn, { savings_pct: '5.003', round_unit: 1000 });
-  for (const r of paymentSchedule(db, pkgId, hn).rows) console.log(`  Đợt ${r.no}: sau tiết kiệm ${r.afterSavings}, lũy kế ${r.cum.afterSavings}`);
+  // Mục G: giảm trừ 2% thuế GTGT (kỳ trước theo số tiền hồ sơ, kỳ này theo tỷ lệ)
+  const ws = (await loadWorkbook(TT)).getWorksheet('3ATT-Đ16');
+  const val = (a) => cellValue(ws.getCell(a));
+  const pid = (no) => db.prepare('SELECT id FROM periods WHERE package_id = ? AND no = ?').get(pkgId, no).id;
+  for (const r of [3231, 3232, 3233]) if (val('L' + r)) addDeduction(db, pid(17), { contractorId: hn, name: String(val('B' + r)).trim(), amount: val('L' + r) });
+  addDeduction(db, pid(18), { contractorId: hn, name: String(val('B3233')).trim(), rate_pct: 2, base_exclude: Number(val('M2970')) || 0 });
+  for (const r of paymentSchedule(db, pkgId, hn).rows) console.log(`  Đợt ${r.no}: sau tiết kiệm ${r.afterSavings}, lũy kế ${r.cum.afterSavings}, giảm trừ ${r.deducted}, lũy kế thanh toán ${r.cum.payable}`);
 }

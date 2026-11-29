@@ -7,6 +7,9 @@
 //   giới hạn trong [0, tạm ứng]; tỷ lệ hoàn thành = giá trị lũy kế sau tiết kiệm / giá trị HĐ.
 //   Mặc định bắt đầu 0%, thu hồi hết khi đạt 80% giá trị HĐ (NĐ 99/2021 cho phép HĐ quy định khác).
 // - Giữ lại: % trên giá trị sau tiết kiệm của mỗi đợt.
+// - Giảm trừ (ví dụ 2% thuế GTGT theo nghị định): khoản nhập theo từng đợt, số tiền cố định hoặc
+//   tỷ lệ trên giá trị sau tiết kiệm của đợt đã gồm thuế: (giá trị − phần loại trừ) / (1 + VAT) × tỷ lệ.
+// - Đề nghị thanh toán = sau tiết kiệm − giảm trừ − thu hồi tạm ứng − giữ lại.
 // Tất cả làm tròn đến đồng theo lũy kế rồi lấy hiệu, để tổng các đợt luôn khớp lũy kế.
 // Nếu nhà thầu đặt làm tròn nghìn đồng (round_unit = 1000), làm như biên bản nghiệm thu thường làm:
 // giá trị từng đợt và tiết kiệm từng đợt làm tròn đến nghìn đồng, lũy kế là tổng các đợt đã làm tròn.
@@ -31,7 +34,8 @@ export function paymentSchedule(db, packageId, contractorId, uptoPeriodId) {
   const unit = Number(ctr.round_unit ?? 1) || 1;
   const roundU = (v) => (unit === 1 ? roundDong(v) : D(v).div(unit).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).times(unit).toNumber());
 
-  let prev = { value: 0, afterSavings: 0, recovered: 0, retained: 0, payable: 0 };
+  const dedOf = db.prepare('SELECT * FROM period_deductions WHERE period_id = ? AND contractor_id = ? ORDER BY id');
+  let prev = { value: 0, afterSavings: 0, deducted: 0, recovered: 0, retained: 0, payable: 0 };
   const rows = [];
   for (const p of periods) {
     const st = periodStatement(db, p.id, contractorId);
@@ -48,12 +52,19 @@ export function paymentSchedule(db, packageId, contractorId, uptoPeriodId) {
     k = clamp01(k);
     const cumRecovered = roundU(advance.times(k));
     const cumRetained = roundU(D(cumAfter).times(retention));
-    const cum = { raw: st.totals.cumAmount, value: cumValue, afterSavings: cumAfter, recovered: cumRecovered, retained: cumRetained, payable: cumAfter - cumRecovered - cumRetained };
+    const periodAfter = cumAfter - prev.afterSavings;
+    const deductions = dedOf.all(p.id, contractorId).map((d) => ({
+      id: d.id, name: d.name, ratePct: d.rate_pct,
+      amount: d.amount ?? roundU(D(periodAfter - d.base_exclude).div(D(1).plus(D(d.vat_pct).div(100))).times(D(d.rate_pct).div(100))),
+    }));
+    const cumDeducted = prev.deducted + deductions.reduce((t, d) => t + d.amount, 0);
+    const cum = { raw: st.totals.cumAmount, value: cumValue, afterSavings: cumAfter, deducted: cumDeducted, recovered: cumRecovered, retained: cumRetained,
+      payable: cumAfter - cumDeducted - cumRecovered - cumRetained };
     rows.push({
       periodId: p.id, no: p.no, date: p.date, status: p.status, version: st.version.code,
       contractValue: contractValue.toNumber(), completionPct: ratio.times(100).toDecimalPlaces(2).toNumber(),
       value: cum.value - prev.value, savings: (cum.value - cum.afterSavings) - (prev.value - prev.afterSavings),
-      afterSavings: cum.afterSavings - prev.afterSavings, recovered: cum.recovered - prev.recovered,
+      afterSavings: cum.afterSavings - prev.afterSavings, deducted: cum.deducted - prev.deducted, deductions, recovered: cum.recovered - prev.recovered,
       retained: cum.retained - prev.retained, payable: cum.payable - prev.payable,
       cum,
     });

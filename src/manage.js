@@ -196,6 +196,31 @@ export function setPeriodLine(db, periodId, { itemId, contractorId, qty }) {
   log(db, 'sua_kl_dot', { no: p.no, itemId, contractorId, from: old?.qty ?? null, to: q.toString() });
 }
 
+// ---------- Giảm trừ theo đợt (thuế GTGT...) ----------
+export const listDeductions = (db, periodId, contractorId) =>
+  db.prepare('SELECT * FROM period_deductions WHERE period_id = ? AND contractor_id = ? ORDER BY id').all(periodId, contractorId);
+export function addDeduction(db, periodId, { contractorId, name, amount, rate_pct, vat_pct, base_exclude }) {
+  const p = periodOf(db, periodId);
+  assertPeriodEditable(p);
+  if (!name) throw new Error('Cần nhập tên khoản giảm trừ');
+  const has = (v) => v !== undefined && v !== null && String(v).trim() !== '';
+  if (has(amount) === has(rate_pct)) throw new Error('Nhập số tiền hoặc tỷ lệ %, một trong hai');
+  const ctr = db.prepare('SELECT id FROM contractors WHERE id = ? AND package_id = ?').get(Number(contractorId), p.package_id);
+  if (!ctr) throw new Error('Nhà thầu không thuộc gói thầu của đợt');
+  const id = db.prepare('INSERT INTO period_deductions (period_id, contractor_id, name, amount, rate_pct, vat_pct, base_exclude) VALUES (?,?,?,?,?,?,?)')
+    .run(periodId, ctr.id, String(name).trim(), has(amount) ? Math.round(D(amount).toNumber()) : null, has(rate_pct) ? D(rate_pct).toString() : null,
+      has(vat_pct) ? D(vat_pct).toString() : '10', has(base_exclude) ? Math.round(D(base_exclude).toNumber()) : 0).lastInsertRowid;
+  log(db, 'them_giam_tru', { no: p.no, contractorId: ctr.id, name, amount, rate_pct });
+  return Number(id);
+}
+export function deleteDeduction(db, id) {
+  const d = db.prepare('SELECT * FROM period_deductions WHERE id = ?').get(id);
+  if (!d) throw new Error('Không tìm thấy khoản giảm trừ');
+  assertPeriodEditable(periodOf(db, d.period_id));
+  db.prepare('DELETE FROM period_deductions WHERE id = ?').run(id);
+  log(db, 'xoa_giam_tru', d);
+}
+
 // ---------- Mẫu ánh xạ cột ----------
 export const listProfiles = (db, packageId) => db.prepare('SELECT * FROM import_profiles WHERE package_id = ? OR package_id IS NULL ORDER BY name').all(packageId)
   .map((p) => ({ ...p, mapping: JSON.parse(p.mapping) }));
