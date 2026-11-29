@@ -1,0 +1,22 @@
+{
+  "name": "qlda-app",
+  "version": "1.0.0",
+  "description": "Quản lý khối lượng và thanh toán dự án xây dựng",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "start": "node src/server.js",
+    "seed": "node scripts/sample-data.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "decimal.js": "^10.6.0",
+    "exceljs": "^4.4.0",
+    "express": "^5.3.0",
+    "multer": "^2.5.0"
+  }
+}

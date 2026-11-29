@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QLDA – Khối lượng và thanh toán</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2430; --muted:#6b7480; --line:#e3e6ea; --accent:#1f5fbf; --accent-soft:#e8f0fc;
+          --red:#c62828; --red-soft:#fdecea; --green:#2e7d32; --green-soft:#e8f5e9; --amber:#a86400; --amber-soft:#fff4e0; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:#16325c; color:#fff; padding:10px 20px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  header select { padding:4px 8px; border-radius:6px; border:0; }
+  nav { display:flex; gap:4px; padding:0 20px; background:#fff; border-bottom:1px solid var(--line); overflow-x:auto; }
+  nav button { border:0; background:none; padding:11px 14px; cursor:pointer; color:var(--muted); border-bottom:2px solid transparent; font:inherit; white-space:nowrap; }
+  nav button.on { color:var(--accent); border-color:var(--accent); font-weight:600; }
+  main { padding:16px 20px 40px; max-width:1600px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:14px; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:end; }
+  label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--muted); }
+  input, select, textarea { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; color:var(--ink); }
+  button.btn { font:inherit; padding:7px 14px; border-radius:6px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; }
+  button.btn.ghost { background:#fff; color:var(--accent); }
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  th, td { border-bottom:1px solid var(--line); padding:5px 8px; text-align:left; vertical-align:top; }
+  th { background:#f0f2f5; font-weight:600; position:sticky; top:0; z-index:1; }
+  td.n, th.n { text-align:right; font-variant-numeric: tabular-nums; white-space:nowrap; }
+  tr.g td { font-weight:600; background:#fafbfc; }
+  tr.g0 td { background:#eef2f8; }
+  .scroll { overflow:auto; max-height:70vh; border:1px solid var(--line); border-radius:8px; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:12px; }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .kpi b { display:block; font-size:20px; font-variant-numeric: tabular-nums; }
+  .kpi span { color:var(--muted); font-size:12px; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:10px; font-size:12px; }
+  .t-them_moi { background:var(--green-soft); color:var(--green); } .t-bo { background:var(--red-soft); color:var(--red); }
+  .t-doi_kl, .t-doi_gia, .t-doi_kl_va_gia { background:var(--amber-soft); color:var(--amber); }
+  .t-loi { background:var(--red-soft); color:var(--red); } .t-canh_bao { background:var(--amber-soft); color:var(--amber); } .t-thong_tin { background:var(--accent-soft); color:var(--accent); }
+  .pos { color:var(--green); } .neg { color:var(--red); }
+  .muted { color:var(--muted); }
+  .over td { background:var(--red-soft) !important; }
+  .bar { height:8px; background:var(--line); border-radius:4px; overflow:hidden; min-width:80px; }
+  .bar i { display:block; height:100%; background:var(--accent); }
+  pre { white-space:pre-wrap; background:#f3f4f6; padding:10px; border-radius:6px; font-size:12px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>QLDA · Khối lượng và thanh toán</h1>
+  <select id="pkg"></select>
+  <span id="pkginfo" class="muted" style="color:#c9d6ea"></span>
+</header>
+<nav id="tabs">
+  <button data-t="tongquan" class="on">Tổng quan</button>
+  <button data-t="phienban">Khối lượng theo phiên bản</button>
+  <button data-t="sosanh">So sánh phiên bản</button>
+  <button data-t="thanhtoan">Đợt thanh toán (03.a)</button>
+  <button data-t="kiemtra">Kiểm tra số liệu</button>
+  <button data-t="nhap">Nhập file Excel</button>
+</nav>
+<main>
+  <section id="tongquan"></section>
+  <section id="phienban" class="hidden">
+    <div class="card row">
+      <label>Phiên bản<select id="pb-v"></select></label>
+      <label>Nhà thầu<select id="pb-c" class="ctrsel"></select></label>
+    </div>
+    <div id="pb-out"></div>
+  </section>
+  <section id="sosanh" class="hidden">
+    <div class="card row">
+      <label>Phiên bản gốc<select id="ss-a"></select></label>
+      <label>So với<select id="ss-b"></select></label>
+      <label>Nhà thầu<select id="ss-c" class="ctrsel"></select></label>
+      <label style="flex-direction:row;align-items:center;gap:6px;color:var(--ink)"><input type="checkbox" id="ss-only" checked> Chỉ dòng thay đổi</label>
+    </div>
+    <div id="ss-out"></div>
+  </section>
+  <section id="thanhtoan" class="hidden">
+    <div class="card row">
+      <label>Đợt<select id="tt-p"></select></label>
+      <label>Nhà thầu<select id="tt-c" class="ctrsel"></select></label>
+      <button class="btn" id="tt-dl">Tải mẫu 03.a (.xlsx)</button>
+    </div>
+    <div id="tt-out"></div>
+  </section>
+  <section id="kiemtra" class="hidden"><div id="kt-out"></div></section>
+  <section id="nhap" class="hidden">
+    <div class="card">
+      <h3 style="margin-top:0">Nhập bảng khối lượng thành một phiên bản</h3>
+      <form id="f-ver" class="row">
+        <label>File Excel<input type="file" name="file" accept=".xlsx" required></label>
+        <label>Mã phiên bản<input name="versionCode" placeholder="DC4" required></label>
+        <label>Tên<input name="versionName" placeholder="BVTC điều chỉnh lần 4"></label>
+        <label>Số quyết định<input name="decisionNo"></label>
+        <label>Ngày QĐ<input type="date" name="decisionDate"></label>
+        <label>Trạng thái<select name="status"><option value="nhap">Nháp</option><option value="trinh">Đang trình</option><option value="duyet">Đã duyệt</option></select></label>
+        <label>Sheet<input name="sheet" placeholder="(sheet đầu tiên)"></label>
+        <label style="flex-basis:100%">Ánh xạ cột (tùy chọn, JSON). Để trống thì tự nhận dạng.
+          <textarea name="mapping" rows="2" placeholder='{"headerRow":4,"cols":{"stt":1,"code":2,"name":3,"unit":4,"price":5,"qty":{"Tân Nam":6,"Hoàng Nam":7},"amount":{"Tân Nam":8,"Hoàng Nam":9}}}'></textarea></label>
+        <button class="btn">Nhập</button>
+        <button class="btn ghost" type="button" id="inspect">Xem cấu trúc file</button>
+      </form>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">Nhập khối lượng một đợt thanh toán</h3>
+      <form id="f-per" class="row">
+        <label>File Excel<input type="file" name="file" accept=".xlsx" required></label>
+        <label>Đợt số<input type="number" name="no" min="1" required style="width:80px"></label>
+        <label>Ngày<input type="date" name="date"></label>
+        <label>Phiên bản áp dụng<select name="versionId" id="per-v"></select></label>
+        <label>Nhà thầu<select name="contractorName" id="per-c"></select></label>
+        <label>Sheet<input name="sheet"></label>
+        <button class="btn">Nhập</button>
+      </form>
+      <p class="muted">File cần có cột tên công việc và một cột tiêu đề chứa chữ "kỳ này". Dòng được khớp với công việc theo mã hiệu, tên và đơn vị.</p>
+    </div>
+    <div id="nhap-out"></div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
