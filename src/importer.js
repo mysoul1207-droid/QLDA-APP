@@ -5,7 +5,7 @@ import ExcelJS from 'exceljs';
 import { D, amountOf, qtyStr, roundDong } from './money.js';
 import { log } from './db.js';
 
-const norm = (s) => String(s ?? '')
+export const norm = (s) => String(s ?? '')
   .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
   .toLowerCase().replace(/\s+/g, ' ').trim();
 
