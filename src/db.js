@@ -93,11 +93,63 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 `;
 
+const SCHEMA_2 = `
+CREATE TABLE IF NOT EXISTS projects (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  code TEXT,
+  owner TEXT,              -- chủ đầu tư
+  location TEXT,
+  note TEXT
+);
+
+-- Mẫu ánh xạ cột đã lưu, để nhập lại file cùng cấu trúc
+CREATE TABLE IF NOT EXISTS import_profiles (
+  id INTEGER PRIMARY KEY,
+  package_id INTEGER REFERENCES packages(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('phien_ban','dot')),
+  name TEXT NOT NULL,
+  sheet TEXT,
+  mapping TEXT NOT NULL
+);
+`;
+
+// Cột thêm sau phiên bản đầu; thêm vào CSDL cũ nếu thiếu
+const COLUMNS = {
+  packages: [['project_id', 'INTEGER REFERENCES projects(id)']],
+  contractors: [
+    ['contract_no', 'TEXT'], ['contract_date', 'TEXT'],
+    ['parent_id', 'INTEGER REFERENCES contractors(id)'], // thầu phụ của nhà thầu nào
+    ['contract_value', 'INTEGER'],        // giá trị HĐ (đồng); trống thì lấy tổng phiên bản áp dụng
+    ['advance', 'INTEGER NOT NULL DEFAULT 0'],          // tạm ứng
+    ['recover_start_pct', "TEXT NOT NULL DEFAULT '0'"], // bắt đầu thu hồi khi giá trị lũy kế đạt % HĐ
+    ['recover_end_pct', "TEXT NOT NULL DEFAULT '80'"],  // thu hồi hết khi đạt % HĐ
+    ['retention_pct', "TEXT NOT NULL DEFAULT '0'"],     // giữ lại mỗi lần thanh toán (%)
+    ['savings_pct', 'TEXT'],                            // tiết kiệm (%); trống thì theo gói thầu
+  ],
+  periods: [['status', "TEXT NOT NULL DEFAULT 'nhap'"], ['approved_at', 'TEXT']],
+};
+
+function migrate(db) {
+  db.exec(SCHEMA_2);
+  for (const [table, cols] of Object.entries(COLUMNS)) {
+    const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+    for (const [name, type] of cols) if (!have.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+  }
+  // Gói thầu cũ chưa gắn dự án: tạo dự án theo tên
+  for (const p of db.prepare('SELECT id, project_name, project_code, owner FROM packages WHERE project_id IS NULL').all()) {
+    let pr = db.prepare('SELECT id FROM projects WHERE name = ?').get(p.project_name);
+    if (!pr) pr = { id: db.prepare('INSERT INTO projects (name, code, owner) VALUES (?,?,?)').run(p.project_name, p.project_code, p.owner).lastInsertRowid };
+    db.prepare('UPDATE packages SET project_id = ? WHERE id = ?').run(pr.id, p.id);
+  }
+}
+
 export function openDb(file = 'data/qlda.db') {
   const db = new Database(file);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
 }
 

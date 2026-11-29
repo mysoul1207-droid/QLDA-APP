@@ -4,16 +4,23 @@ import { log } from './db.js';
 import { loadWorkbook, detectMapping, readRows, buildKeys, cellValue } from './importer.js';
 
 export function createPackage(db, p) {
-  const id = db.prepare('INSERT INTO packages (project_name, project_code, code, name, contract_no, owner, savings_rate) VALUES (?,?,?,?,?,?,?)')
-    .run(p.projectName, p.projectCode ?? null, p.code, p.name, p.contractNo ?? null, p.owner ?? null, String(p.savingsRate ?? 0)).lastInsertRowid;
+  let project = p.projectId ? db.prepare('SELECT * FROM projects WHERE id = ?').get(p.projectId) : null;
+  if (!project) {
+    const pid = db.prepare('INSERT INTO projects (name, code, owner) VALUES (?,?,?)').run(p.projectName, p.projectCode ?? null, p.owner ?? null).lastInsertRowid;
+    project = db.prepare('SELECT * FROM projects WHERE id = ?').get(pid);
+  }
+  const id = db.prepare('INSERT INTO packages (project_id, project_name, project_code, code, name, contract_no, owner, savings_rate) VALUES (?,?,?,?,?,?,?,?)')
+    .run(project.id, project.name, project.code, p.code, p.name, p.contractNo ?? null, p.owner ?? project.owner ?? null, String(p.savingsRate ?? 0)).lastInsertRowid;
   for (const c of p.contractors ?? []) {
     db.prepare('INSERT INTO contractors (package_id, name, role, scope) VALUES (?,?,?,?)').run(id, c.name, c.role, c.scope ?? null);
   }
+  log(db, 'tao_goi_thau', { id: Number(id), code: p.code });
   return Number(id);
 }
 
 export const getPackage = (db, id) => ({
-  ...db.prepare('SELECT * FROM packages WHERE id = ?').get(id),
+  ...db.prepare(`SELECT pk.*, pr.name AS project_name, pr.code AS project_code, COALESCE(pk.owner, pr.owner) AS owner
+                 FROM packages pk LEFT JOIN projects pr ON pr.id = pk.project_id WHERE pk.id = ?`).get(id),
   contractors: db.prepare('SELECT * FROM contractors WHERE package_id = ? ORDER BY id').all(id),
   versions: db.prepare(`SELECT v.*, (SELECT COALESCE(SUM(amount),0) FROM version_lines WHERE version_id=v.id) AS total
                         FROM versions v WHERE package_id = ? ORDER BY id`).all(id),
@@ -306,4 +313,29 @@ export function runChecks(db, packageId) {
     issues.push({ level: 'thong_tin', type: 'chua_duyet', where: v.code, message: `Phiên bản ${v.name} chưa có quyết định phê duyệt` });
   }
   return issues;
+}
+
+/**
+ * Bảng khối lượng phiên bản dạng ma trận: mỗi công việc một dòng, mỗi nhà thầu một cột KL.
+ * all = true: hiện cả công việc chưa có khối lượng trong phiên bản (để nhập mới).
+ */
+export function versionMatrix(db, versionId, { all = false } = {}) {
+  const v = db.prepare('SELECT * FROM versions WHERE id = ?').get(versionId);
+  if (!v) throw new Error('Không tìm thấy phiên bản');
+  const ctrs = db.prepare('SELECT id, name FROM contractors WHERE package_id = ? ORDER BY id').all(v.package_id);
+  const vals = new Map();
+  for (const l of db.prepare('SELECT item_id, contractor_id, qty, price, amount FROM version_lines WHERE version_id = ?').all(versionId)) {
+    const x = vals.get(l.item_id) ?? { price: l.price, qty: {}, amount: 0 };
+    x.qty[l.contractor_id] = l.qty;
+    x.amount += l.amount;
+    for (const c of ctrs) x['amount_' + c.id] = (x['amount_' + c.id] ?? 0) + (c.id === l.contractor_id ? l.amount : 0);
+    vals.set(l.item_id, x);
+  }
+  const items = itemsOf(db, v.package_id);
+  if (all) for (const i of items) if (i.is_leaf && !vals.has(i.id)) vals.set(i.id, { price: null, qty: {}, amount: 0 });
+  const rows = rollup(items, vals, ['amount', ...ctrs.map((c) => 'amount_' + c.id)]);
+  const totals = { amount: 0 };
+  for (const c of ctrs) totals['amount_' + c.id] = 0;
+  for (const x of vals.values()) { totals.amount += x.amount; for (const c of ctrs) totals['amount_' + c.id] += x['amount_' + c.id] ?? 0; }
+  return { version: v, contractors: ctrs, rows, totals };
 }
