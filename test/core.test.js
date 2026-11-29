@@ -4,7 +4,9 @@ import ExcelJS from 'exceljs';
 import { openDb } from '../src/db.js';
 import { parseVnNumber, amountOf, fmt } from '../src/money.js';
 import { importVersion } from '../src/importer.js';
-import { createPackage, compareVersions, savePeriod, periodStatement, periodLedger, runChecks } from '../src/core.js';
+import { createPackage, compareVersions, savePeriod, periodStatement, periodLedger, runChecks, importPeriodQty } from '../src/core.js';
+import * as M from '../src/manage.js';
+import { paymentSchedule } from '../src/finance.js';
 import { export03a } from '../src/export03a.js';
 
 test('đọc số kiểu Việt Nam và kiểu máy', () => {
@@ -99,4 +101,45 @@ test('ô lỗi #REF! được báo, không làm hỏng việc nhập', async () 
   const r = await importVersion(db, { packageId: pkgId, versionCode: 'V', buffer: Buffer.from(await wb.xlsx.writeBuffer()) });
   assert.equal(r.lines, 1);
   assert.ok(r.issues.some((i) => i.type === 'loi_o' && i.message.includes('#REF!')));
+});
+
+test('nhập đợt theo hồ sơ thanh toán: đơn giá phân biệt việc trùng tên, thành tiền theo hồ sơ, thêm việc phát sinh, làm tròn nghìn đồng', async () => {
+  const { db, pkgId, ctr } = setup();
+  const v = await importVersion(db, { packageId: pkgId, versionCode: 'V1', buffer: await boq([
+    ['I', '', 'Cầu A'],
+    ['1', '', 'Bê tông lót', 'm3', 10, 1000, 10000],
+    ['II', '', 'Cầu B'],
+    ['1', '', 'Bê tông lót', 'm3', 10, 1200, 12000],
+  ]) });
+  // Hồ sơ thanh toán gom các việc vào một nhóm khác tên, nên chỉ phân biệt được bằng đơn giá
+  const hs = await boq([
+    ['A', '', 'Phần cầu'],
+    ['1', '', 'Bê tông lót', 'm3', 2.25, 1200, 2699], // hồ sơ làm tròn xuống (2700)
+    ['2', '', 'Bê tông lót', 'm3', 1, 1000, 1000],
+    ['3', '', 'Lan can phát sinh', 'm', 3, 500, 1500],
+  ]);
+  const map = { headerRow: 1, cols: { stt: 1, name: 3, unit: 4, qty: 5, price: 6, amount: 7 } };
+  const r = await importPeriodQty(db, { packageId: pkgId, no: 1, versionId: v.versionId, buffer: hs, mapping: map, contractorName: 'NT' });
+  assert.equal(r.issues.filter((i) => i.type === 'khong_khop').length, 0);
+  assert.equal(r.issues.filter((i) => i.type === 'them_cong_viec').length, 1);
+  const st = periodStatement(db, r.periodId, ctr);
+  assert.equal(st.totals.thisAmount, 2699 + 1000 + 1500);
+  const lineOf = (name) => st.rows.find((x) => x.name === name && x.thisQty !== '0' && x.parent_id);
+  const b = db.prepare("SELECT i.id FROM items i JOIN items g ON g.id = i.parent_id WHERE g.name = 'Cầu B'").get().id;
+  assert.equal(st.rows.find((x) => x.id === b).thisAmount, 2699);
+  assert.ok(lineOf('Lan can phát sinh'));
+
+  // Không cho thêm mới thì báo chưa khớp
+  const r2 = await importPeriodQty(db, { packageId: pkgId, no: 2, versionId: v.versionId, buffer: await boq([['1', '', 'Việc lạ', 'm', 1, 10, 10]]), mapping: map, contractorName: 'NT', createMissing: false });
+  assert.equal(r2.issues.filter((i) => i.type === 'khong_khop').length, 1);
+  M.deletePeriod(db, r2.periodId);
+
+  // Tiết kiệm 5,003%, làm tròn nghìn đồng như biên bản nghiệm thu
+  const r3 = await importPeriodQty(db, { packageId: pkgId, no: 2, versionId: v.versionId, buffer: await boq([['1', '', 'Bê tông lót', 'm3', 5.5, 1000, 5500]]), mapping: map, contractorName: 'NT' });
+  assert.ok(r3.periodId);
+  M.updateContractor(db, ctr, { savings_pct: '5,003', round_unit: 1000 });
+  const s = paymentSchedule(db, pkgId, ctr);
+  assert.deepEqual(s.rows.map((x) => [x.value, x.savings, x.afterSavings]), [[5000, 0, 5000], [6000, 0, 6000]]);
+  assert.equal(s.rows[1].cum.afterSavings, 11000);
+  assert.throws(() => M.updateContractor(db, ctr, { round_unit: 7 }), /Làm tròn/);
 });

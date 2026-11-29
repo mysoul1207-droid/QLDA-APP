@@ -139,9 +139,10 @@ RENDER.danhmuc = async () => {
     <td><input class="t" name="recover_end_pct" value="${vn(c.recover_end_pct ?? 80)}" style="width:55px"></td>
     <td><input class="t" name="retention_pct" value="${vn(c.retention_pct ?? 0)}" style="width:55px"></td>
     <td><input class="t" name="savings_pct" value="${vn(c.savings_pct)}" style="width:55px"></td>
+    <td><select name="round_unit">${[[1, 'đồng'], [1000, 'nghìn đ']].map(([v, t]) => `<option value="${v}" ${Number(c.round_unit ?? 1) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
     <td><button class="btn sm ${c.id ? 'ghost' : ''}" data-act="save-contractor">${c.id ? 'Lưu' : 'Thêm'}</button></td></tr>`;
   $('#dm-contractors').innerHTML = `<table><tr><th>Nhà thầu</th><th>Vai trò</th><th>Thầu phụ của</th><th>Phạm vi</th><th>Số HĐ</th><th>Ngày HĐ</th><th>Giá trị HĐ (đ)</th><th>Tạm ứng (đ)</th>
-    <th>Thu hồi từ %</th><th>đến %</th><th>Giữ lại %</th><th>Tiết kiệm %</th><th></th></tr>${cs.map(row).join('')}${row({ role: 'phu', recover_end_pct: 80 })}</table>`;
+    <th>Thu hồi từ %</th><th>đến %</th><th>Giữ lại %</th><th>Tiết kiệm %</th><th>Làm tròn</th><th></th></tr>${cs.map(row).join('')}${row({ role: 'phu', recover_end_pct: 80 })}</table>`;
 };
 const rowData = (tr) => Object.fromEntries($$('input, select', tr).map((i) => [i.name, i.value]));
 document.addEventListener('click', guard(async (e) => {

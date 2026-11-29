@@ -40,11 +40,15 @@ export function updatePackage(db, id, p) {
 }
 
 const CTR_FIELDS = ['name', 'role', 'scope', 'contract_no', 'contract_date', 'parent_id', 'contract_value', 'advance',
-  'recover_start_pct', 'recover_end_pct', 'retention_pct', 'savings_pct'];
+  'recover_start_pct', 'recover_end_pct', 'retention_pct', 'savings_pct', 'round_unit'];
 function cleanContractor(c) {
   const f = pick(c, CTR_FIELDS);
   for (const k of ['contract_value', 'advance']) if (f[k] != null) f[k] = Math.round(D(f[k]).toNumber());
   for (const k of ['recover_start_pct', 'recover_end_pct', 'retention_pct', 'savings_pct']) if (f[k] != null) f[k] = D(f[k]).toString();
+  if (f.round_unit != null) {
+    f.round_unit = Number(f.round_unit) || 1;
+    if (![1, 10, 100, 1000].includes(f.round_unit)) throw new Error('Làm tròn chỉ nhận 1, 10, 100 hoặc 1000 đồng');
+  }
   if (f.role && !['chinh', 'phu'].includes(f.role)) throw new Error('Vai trò nhà thầu phải là chinh hoặc phu');
   return f;
 }
@@ -184,10 +188,11 @@ export function setPeriodLine(db, periodId, { itemId, contractorId, qty }) {
   const p = periodOf(db, periodId);
   assertPeriodEditable(p);
   const q = D(qty);
-  const old = db.prepare('SELECT qty FROM period_lines WHERE period_id = ? AND item_id = ? AND contractor_id = ?').get(periodId, itemId, contractorId);
+  const old = db.prepare('SELECT qty, price FROM period_lines WHERE period_id = ? AND item_id = ? AND contractor_id = ?').get(periodId, itemId, contractorId);
   if (q.isZero()) db.prepare('DELETE FROM period_lines WHERE period_id = ? AND item_id = ? AND contractor_id = ?').run(periodId, itemId, contractorId);
   else db.prepare(`INSERT INTO period_lines (period_id, item_id, contractor_id, qty) VALUES (?,?,?,?)
-    ON CONFLICT (period_id, item_id, contractor_id) DO UPDATE SET qty = excluded.qty`).run(periodId, itemId, contractorId, qtyStr(q));
+    ON CONFLICT (period_id, item_id, contractor_id) DO UPDATE SET qty = excluded.qty, amount = CASE WHEN price IS NULL THEN NULL ELSE ? END`)
+    .run(periodId, itemId, contractorId, qtyStr(q), old?.price ? amountOf(q, old.price) : null);
   log(db, 'sua_kl_dot', { no: p.no, itemId, contractorId, from: old?.qty ?? null, to: q.toString() });
 }
 

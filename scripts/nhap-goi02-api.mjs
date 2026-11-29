@@ -34,7 +34,7 @@ const pkgId = pkg?.id ?? (await api('/api/packages', { json: { projectId, code: 
 let info = await api('/api/packages/' + pkgId);
 const ensure = async (c) => info.contractors.find((x) => x.name === c.name)?.id ?? (await api(`/api/packages/${pkgId}/contractors`, { json: c })).id;
 const tn = await ensure({ name: 'Tân Nam', role: 'chinh', scope: 'Km86+000 – Km95+200' });
-await ensure({ name: 'Hoàng Nam', role: 'phu', scope: 'Km95+200 – Km101+500', parent_id: tn });
+const hn = await ensure({ name: 'Hoàng Nam', role: 'phu', scope: 'Km95+200 – Km101+500', parent_id: tn });
 
 // 2. Phiên bản khối lượng từ sheet 'PL (cuoi cung)'
 const sheet = 'PL (cuoi cung)';
@@ -50,15 +50,22 @@ console.log(`DC4: ${v2.lines} dòng, tổng ${v2.total.toLocaleString('vi-VN')} 
 await api(`/api/packages/${pkgId}/profiles`, { json: { kind: 'phien_ban', name: 'PL cuối cùng – KL PLHĐ (H, I)', sheet, mapping: mPL } });
 await api(`/api/packages/${pkgId}/profiles`, { json: { kind: 'phien_ban', name: 'PL cuối cùng – KL sau ĐC (K, L)', sheet, mapping: mDC } });
 
-// 3. Khối lượng thanh toán Hoàng Nam từ HSTT đợt 18, sheet 'THKL-Đ16'
+// 3. Khối lượng thanh toán Hoàng Nam từ HSTT đợt 18, sheet '3ATT-Đ16' (mẫu 03.a, đúng số liệu BB NTKL số 18).
+//    A STT, B tên, C ĐVT, E/F KL lũy kế kỳ trước / kỳ này, H đơn giá, L/M thành tiền lũy kế kỳ trước / kỳ này.
+//    Chưa có dữ liệu đợt 1–16 nên "đợt 17" ở đây là lũy kế đến hết đợt 17.
 if (TT && fs.existsSync(TT)) {
-  const m = (col) => ({ headerRow: 17, cols: { stt: 1, name: 2, unit: 3, qty: col } });
-  for (const [no, col, note] of [[17, 8, 'Lũy kế đến hết đợt 17'], [18, 9, 'BB NTKL số 18 ngày 29/9/2026']]) {
-    const r = await upload(`/api/packages/${pkgId}/periods/import`, TT, { no, date: no === 18 ? '2026-09-29' : '', versionId: v1.versionId, sheet: 'THKL-Đ16', contractorName: 'Hoàng Nam', mapping: m(col) });
-    const miss = r.issues.filter((i) => i.type === 'khong_khop');
-    console.log(`Đợt ${no} (${note}): ${r.lines} dòng, ${miss.length} dòng chưa khớp`);
-    for (const i of miss) console.log('   - dòng', i.row, i.message);
+  const sh = '3ATT-Đ16';
+  const m = (qty, amount) => ({ headerRow: 19, cols: { stt: 1, name: 2, unit: 3, price: 8, qty, amount } });
+  for (const [no, q, a, note] of [[17, 5, 12, 'Lũy kế đến hết đợt 17'], [18, 6, 13, 'BB NTKL số 18 ngày 29/9/2026']]) {
+    const r = await upload(`/api/packages/${pkgId}/periods/import`, TT, { no, date: no === 18 ? '2026-09-29' : '', versionId: v1.versionId, sheet: sh, contractorName: 'Hoàng Nam', mapping: m(q, a) });
+    const count = (t) => r.issues.filter((i) => i.type === t).length;
+    console.log(`Đợt ${no} (${note}): ${r.lines} dòng, ${count('them_cong_viec')} công việc thêm mới (phát sinh), ${count('khong_khop')} dòng chưa khớp`);
   }
-  await api(`/api/packages/${pkgId}/profiles`, { json: { kind: 'dot', name: 'THKL đợt – chấp thuận kỳ này (cột I)', sheet: 'THKL-Đ16', mapping: m(9) } });
+  // BB NTKL tính tiết kiệm 5,003% và làm tròn nghìn đồng mỗi đợt
+  await api('/api/contractors/' + hn, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ savings_pct: '5.003', round_unit: 1000 }) });
+  await api(`/api/packages/${pkgId}/profiles`, { json: { kind: 'dot', name: '03.a – KL, giá, thành tiền kỳ này (F, H, M)', sheet: sh, mapping: m(6, 13) } });
+  const pay = await api(`/api/packages/${pkgId}/payments?contractor=${hn}`);
+  const vn = (x) => x.toLocaleString('vi-VN');
+  for (const row of pay.rows) console.log(`  Đợt ${row.no}: giá trị ${vn(row.value)}, sau tiết kiệm ${vn(row.afterSavings)}, lũy kế sau tiết kiệm ${vn(row.cum.afterSavings)}`);
 }
 console.log('Xong. Mở', URL_, 'chọn dự án và Gói 02.');

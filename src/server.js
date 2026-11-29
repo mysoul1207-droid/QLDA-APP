@@ -95,6 +95,7 @@ app.post('/api/packages/:id/periods/import', upload.single('file'), wrap(async (
   return importPeriodQty(db, {
     packageId: id(req), no: Number(b.no), date: b.date || null, versionId: Number(b.versionId),
     buffer: req.file.buffer, sheet: b.sheet || undefined, mapping: b.mapping ? JSON.parse(b.mapping) : undefined, contractorName: b.contractorName,
+    createMissing: b.createMissing === undefined ? undefined : b.createMissing !== '0',
   });
 }));
 app.get('/api/packages/:id/profiles', wrap((req) => M.listProfiles(db, id(req))));

@@ -91,7 +91,7 @@ export function readRows(ws, mapping, defaultContractor) {
       return null;
     }
     if (v === null || v === '' ) return null;
-    try { return typeof v === 'number' ? D(v).toDecimalPlaces(6) : D(v); } catch { issues.push({ row: r, type: 'khong_phai_so', message: `Ô ${label} không phải số: "${v}"` }); return null; }
+    try { return typeof v === 'number' ? D(v).toDecimalPlaces(10) : D(v); } catch { issues.push({ row: r, type: 'khong_phai_so', message: `Ô ${label} không phải số: "${v}"` }); return null; }
   };
 
   for (let r = headerRow + 1; r <= ws.rowCount; r++) {
