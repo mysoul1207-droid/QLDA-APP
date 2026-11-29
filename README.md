@@ -47,3 +47,12 @@ Công việc được nhận diện giữa các phiên bản theo: tên nhóm ch
 ## Chưa làm (giai đoạn sau)
 Mẫu 03.c, 04.a; tạm ứng, thu hồi, giữ lại, tiết kiệm 5%; biên bản nghiệm thu; nhiều người dùng và phân quyền; chuyển sang PostgreSQL.
 Bố cục Mẫu 03.a cần đối chiếu với mẫu đang có hiệu lực trước khi nộp.
+
+## Nạp số liệu thật gói 02
+Chép `TH_KLBVTC_GOI_02_den_DOT 4_final.xlsx` và `HSTT DOT 18 (toi uu).xlsx` vào `data\that\`, rồi chạy:
+```
+node scripts/nhap-goi02.js
+set QLDA_DB=data\goi02.db
+npm start
+```
+Thư mục `data\` không được đưa lên GitHub.

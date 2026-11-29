@@ -18,7 +18,8 @@ export function cellValue(cell) {
       v = v.result;
       if (v && typeof v === 'object' && 'error' in v) return { error: v.error };
     } else if ('formula' in v || 'sharedFormula' in v) {
-      return { error: '#NOVALUE' }; // công thức chưa có kết quả lưu sẵn
+      // ExcelJS bỏ kết quả bằng 0 của công thức (<v>0</v>), nên coi là 0
+      return 0;
     } else if ('richText' in v) v = v.richText.map((r) => r.text).join('');
     else if ('text' in v) v = v.text;
     else if (v instanceof Date) v = v.toISOString().slice(0, 10);
@@ -90,7 +91,7 @@ export function readRows(ws, mapping, defaultContractor) {
       return null;
     }
     if (v === null || v === '' ) return null;
-    try { return D(v); } catch { issues.push({ row: r, type: 'khong_phai_so', message: `Ô ${label} không phải số: "${v}"` }); return null; }
+    try { return typeof v === 'number' ? D(v).toDecimalPlaces(6) : D(v); } catch { issues.push({ row: r, type: 'khong_phai_so', message: `Ô ${label} không phải số: "${v}"` }); return null; }
   };
 
   for (let r = headerRow + 1; r <= ws.rowCount; r++) {

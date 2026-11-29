@@ -6,7 +6,7 @@ Decimal.set({ precision: 40, rounding: Decimal.ROUND_HALF_UP });
 export const D = (v) => {
   if (v === null || v === undefined || v === '') return new Decimal(0);
   if (v instanceof Decimal) return v;
-  if (typeof v === 'number') return new Decimal(String(v));
+  if (typeof v === 'number') return new Decimal(v);
   return new Decimal(parseVnNumber(v));
 };
 
@@ -31,6 +31,7 @@ export function parseVnNumber(s) {
     const parts = t.split('.');
     if (parts.length > 2) t = parts.join('');
   }
+  if (/^-?\d*(\.\d+)?e[+-]?\d+$/i.test(t)) return new Decimal(t).toFixed();
   if (!/^-?\d*(\.\d+)?$/.test(t)) throw new Error(`Không đọc được số: "${s}"`);
   return neg ? '-' + t : t;
 }

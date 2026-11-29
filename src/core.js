@@ -134,19 +134,53 @@ export async function importPeriodQty(db, { packageId, no, date, versionId, file
   const keyed = buildKeys(rows).filter((r) => r.isLeaf);
   const items = db.prepare('SELECT id, key FROM items WHERE package_id = ? AND is_leaf = 1').all(packageId);
   const byKey = new Map(items.map((i) => [i.key, i.id]));
-  const tail = (k) => k.split('/').pop().replace(/#\d+$/, '');
-  const byTail = new Map();
-  for (const i of items) { const t = tail(i.key); byTail.set(t, byTail.has(t) ? null : i.id); }
+  const match = buildMatcher(items);
   const lines = [];
   for (const r of keyed) {
     const q = r.byContractor[ctr.name]?.qty;
     if (!q || q.isZero()) continue;
-    const id = byKey.get(r.key) ?? byTail.get(tail(r.key));
+    let id = byKey.get(r.key);
+    if (id) match.markUsed(id); else id = match(r.key);
     if (!id) { issues.push({ row: r.row, type: 'khong_khop', message: `Không khớp công việc: ${r.code} ${r.name}` }); continue; }
-    lines.push({ itemId: id, contractorId: ctr.id, qty: q.toString() });
+    const prev = lines.find((l) => l.itemId === id);
+    if (prev) {
+      prev.qty = D(prev.qty).plus(q).toString();
+      issues.push({ row: r.row, type: 'trung_dong', message: `Cộng dồn vào công việc đã khớp trước đó: ${r.name}` });
+    } else lines.push({ itemId: id, contractorId: ctr.id, qty: q.toString() });
   }
   const periodId = savePeriod(db, { packageId, no, date, versionId, lines });
   return { periodId, lines: lines.length, issues };
+}
+
+// Khớp công việc khi cây nhóm của file thanh toán khác file khối lượng:
+// lấy các công việc cùng tên + đơn vị (bỏ qua mã hiệu nếu một bên không có),
+// rồi chọn công việc có nhiều tên nhóm cha trùng nhất. Hòa điểm thì không khớp (báo để người dùng xử lý).
+const segs = (k) => k.replace(/#\d+$/, '').split('/').filter(Boolean);
+const leafParts = (k) => { const [code, name, unit] = segs(k).pop().split('|'); return { code, name, unit }; };
+function buildMatcher(items) {
+  const byNameUnit = new Map();
+  for (const i of items) {
+    const p = leafParts(i.key);
+    const k = `${p.name}|${p.unit}`;
+    if (!byNameUnit.has(k)) byNameUnit.set(k, []);
+    byNameUnit.get(k).push({ id: i.id, code: p.code, groups: new Set(segs(i.key).slice(0, -1)), used: false });
+  }
+  const all = [...byNameUnit.values()].flat();
+  const fn = (rowKey) => {
+    const p = leafParts(rowKey);
+    let cands = (byNameUnit.get(`${p.name}|${p.unit}`) ?? []).filter((c) => !p.code || !c.code || c.code === p.code);
+    if (!cands.length) return null;
+    const rowGroups = segs(rowKey).slice(0, -1);
+    const score = (c) => rowGroups.reduce((s, g, idx) => s + (c.groups.has(g) ? 1 + idx : 0), 0); // nhóm sâu hơn nặng hơn
+    const free = cands.filter((c) => !c.used);
+    if (free.length) cands = free;
+    const scored = cands.map((c) => ({ c, s: score(c) })).sort((a, b) => b.s - a.s);
+    if (scored.length > 1 && scored[0].s === scored[1].s) return null;
+    scored[0].c.used = true;
+    return scored[0].c.id;
+  };
+  fn.markUsed = (id) => { const c = all.find((x) => x.id === id); if (c) c.used = true; };
+  return fn;
 }
 
 function findColumn(ws, headerRow, re) {
